@@ -4,7 +4,11 @@ import {
   SubscribeMessage,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  ConnectedSocket,
+  MessageBody,
+  WsException,
 } from '@nestjs/websockets';
+import { UsePipes, ValidationPipe } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { CommentsService } from './comments.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
@@ -22,16 +26,19 @@ export class CommentsGateway
 
   constructor(private commentsService: CommentsService) {}
 
-  handleConnection(client: Socket) {
+  handleConnection(@ConnectedSocket() client: Socket) {
     console.log(`Client connected: ${client.id}`);
   }
 
-  handleDisconnect(client: Socket) {
+  handleDisconnect(@ConnectedSocket() client: Socket) {
     console.log(`Client disconnected: ${client.id}`);
   }
 
   @SubscribeMessage('getAllComments')
-  async handleGetAllComments(client: Socket, bookId: string) {
+  async handleGetAllComments(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() bookId: string,
+  ) {
     try {
       const comments = await this.commentsService.findAllByBookId(bookId);
       client.emit('commentsList', comments);
@@ -41,13 +48,23 @@ export class CommentsGateway
   }
 
   @SubscribeMessage('addComment')
-  async handleAddComment(client: Socket, data: CreateCommentDto) {
+  @UsePipes(
+    new ValidationPipe({
+      exceptionFactory: (errors) => new WsException(errors),
+      transform: true,
+      whitelist: true,
+    }),
+  )
+  async handleAddComment(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: CreateCommentDto,
+  ) {
     try {
       const newComment = await this.commentsService.create(data);
       this.server.emit('commentAdded', newComment);
       return { success: true, comment: newComment };
     } catch (error) {
-      return { success: false, error: 'Ошибка при добавлении комментария' };
+      throw new WsException('Ошибка при добавлении комментария');
     }
   }
 }
